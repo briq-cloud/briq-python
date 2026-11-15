@@ -4,18 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any
 
 from ._config import origin_of
 from ._errors import BriqError
-
-ExecutionMode = Literal["central", "auto", "regional"]
-
-
-def mode_of(mode: ExecutionMode) -> ExecutionMode:
-    if mode not in ("central", "auto", "regional"):
-        raise BriqError("invalid_argument", "execution_mode must be central, auto or regional")
-    return mode
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +19,21 @@ class Access:
     def check_expiry(self) -> None:
         if self.expires_at <= datetime.now(timezone.utc).timestamp() + 1:
             raise BriqError("unavailable", "Regional execution access has expired")
+
+    def expired(self) -> bool:
+        return self.expires_at <= datetime.now(timezone.utc).timestamp() + 1
+
+
+MAX_KEPT_GRANTS = 16
+
+
+def keep_grant(grants: dict[str, Access], id: str, access: Access) -> None:
+    """Keep `access` for `id`: expired grants are dropped first, and the oldest beyond the cap."""
+    for stale in [key for key, kept in grants.items() if kept.expired()]:
+        del grants[stale]
+    grants[id] = access
+    while len(grants) > MAX_KEPT_GRANTS:
+        del grants[next(iter(grants))]
 
 
 def parse_access(value: dict[str, Any], id: str) -> Access:

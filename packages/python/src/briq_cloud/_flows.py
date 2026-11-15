@@ -24,7 +24,7 @@ from typing import Any, TypeVar
 from urllib.parse import quote
 
 from ._errors import BriqError, Code, envelope, refusal
-from ._execution import Access, ExecutionMode, parse_access
+from ._execution import Access, keep_grant, parse_access
 from ._models import ExecResult, FileInfo, OutputChunk, SandboxInfo, parse_sandbox
 
 T = TypeVar("T")
@@ -167,6 +167,8 @@ def create_sandbox(
     image: str | None,
     wait_timeout: float,
     idempotency_key: str | None,
+    execution_ready: bool = False,
+    grants: dict[str, Access] | None = None,
 ) -> Flow[SandboxInfo]:
     """Make a sandbox and wait until it runs. One POST with an idempotency key, never repeated.
 
@@ -199,6 +201,9 @@ def create_sandbox(
             values[var] = {"secret": f"SANDBOX_{nonce}_{index}", "value": value, "literal": True}
     if values:
         body["env"] = values
+    # With regional routing available, the answer also carries the access for the first command.
+    if grants is not None and execution_ready:
+        body["access"] = {"version": 1, "operations": ["exec"]}
     started = time.monotonic()
     try:
         reply = yield Request(
@@ -221,11 +226,14 @@ def create_sandbox(
             error.message = f"{error.message}. {_repeat(key)}"
             error.args = (error.message,)
         raise error
+    granted: Any = None
     try:
-        briqs = json.loads(reply.content)["briqs"]
+        answer = json.loads(reply.content)
+        briqs = answer["briqs"]
         info = parse_sandbox(briqs[0])
         valid = len(briqs) == 1 and info.id.startswith("bq_")
-    except (ValueError, KeyError, IndexError, TypeError, BriqError):
+        granted = answer.get("access")
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, BriqError):
         valid = False
     if not valid:
         raise _create_unknown(key)
@@ -242,11 +250,20 @@ def create_sandbox(
             "use a new key to make a new sandbox",
             idempotency_key=key,
         )
+    if grants is not None and isinstance(granted, dict) and isinstance(granted.get(info.id), dict):
+        # Kept in memory for this sandbox's first command; one that does not check out is dropped.
+        with contextlib.suppress(BriqError):
+            keep_grant(grants, info.id, parse_access(granted[info.id], info.id))
     try:
         return (yield from _until_running(info, wait_timeout - (time.monotonic() - started)))
     except GeneratorExit:
+        if grants is not None:
+            grants.pop(info.id, None)
         raise
     except BaseException as failure:
+        # A sandbox that is removed has no use for its grant.
+        if grants is not None:
+            grants.pop(info.id, None)
         try:
             yield from destroy(info.id)
         except Exception:
@@ -385,8 +402,8 @@ def exec_command(
     stdin: str | None,
     timeout: float,
     on_output: Callable[[OutputChunk], Any] | None,
-    execution_mode: ExecutionMode = "central",
     execution_ready: bool = False,
+    grants: dict[str, Access] | None = None,
 ) -> Flow[ExecResult]:
     """Run a command. Over one HTTP call when it is short and nobody reads its output as it comes,
     else as an async exec, followed over HTTP."""
@@ -421,18 +438,18 @@ def exec_command(
         body["env"] = dict(env)
     if on_output is None and timeout_ms <= HTTP_EXEC_MAX_MS:
         access = None
-        if execution_mode != "central":
-            if execution_ready:
-                access = yield from _execution_access(id, execution_mode)
-            elif execution_mode == "regional":
-                raise BriqError("unavailable", "A separate execution transport is required")
+        if execution_ready:
+            # The access the create answered with serves the first command, once.
+            kept = grants.pop(id, None) if grants is not None else None
+            if kept is not None and kept.expires_at > datetime.now(timezone.utc).timestamp() + 1:
+                access = kept
+            else:
+                access = yield from _execution_access(id)
         return (yield from _exec_http(id, body, timeout, access))
-    if execution_mode == "regional":
-        raise BriqError("unsupported", "Regional execution supports synchronous commands only")
     return (yield from _exec_async(id, body, on_output))
 
 
-def _execution_access(id: str, mode: ExecutionMode) -> Flow[Access | None]:
+def _execution_access(id: str) -> Flow[Access | None]:
     try:
         reply = yield Request(
             "POST",
@@ -442,9 +459,8 @@ def _execution_access(id: str, mode: ExecutionMode) -> Flow[Access | None]:
         )
     except NoAnswer as exc:
         raise BriqError("unavailable", "Could not discover regional execution access") from exc
-    if mode == "auto" and (
-        reply.status in (404, 405, 501)
-        or (reply.status == 503 and envelope(reply.content).get("code") == "provider_error")
+    if reply.status in (404, 405, 501) or (
+        reply.status == 503 and envelope(reply.content).get("code") == "provider_error"
     ):
         return None
     if reply.too_large:

@@ -13,7 +13,7 @@ import httpx
 from . import _flows as f
 from ._config import headers, resolve, timeout_of
 from ._errors import BriqError
-from ._execution import ExecutionMode, mode_of
+from ._execution import Access
 from ._models import ExecResult, FileInfo, OutputChunk, SandboxInfo
 
 T = TypeVar("T")
@@ -32,9 +32,10 @@ class AsyncBriq:
     bundle, a mounted transport): it is used as it is, except that no redirect is ever followed,
     its ``base_url`` is ignored, and ``close`` leaves it open. ``transport`` is for tests.
 
-    ``execution_mode`` is central by default. Auto discovers regional access for short commands;
-    regional requires it. A custom control connection needs a separate ``execution_http_client``
-    or ``execution_transport``. Execution never inherits client headers, cookies or auth.
+    A short command goes to the regional origin when the API returns scoped access, and through
+    the API when it answers that regional access is unsupported. A custom control connection needs
+    a separate ``execution_http_client`` or ``execution_transport`` to use the regional origin.
+    Execution never inherits client headers, cookies or auth.
     """
 
     def __init__(
@@ -45,19 +46,19 @@ class AsyncBriq:
         timeout: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
         http_client: httpx.AsyncClient | None = None,
-        execution_mode: ExecutionMode = "central",
         execution_http_client: httpx.AsyncClient | None = None,
         execution_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._key, self._origin = resolve(api_key, base_url)
         self._timeout = timeout
-        self._execution_mode = mode_of(execution_mode)
+        # Access answered by a create, for a sandbox's first command (never shown or returned).
+        self._grants: dict[str, Access] = {}
         if http_client is not None and execution_http_client is http_client:
             raise BriqError("invalid_argument", "Use a separate execution HTTP client")
         custom_control = http_client is not None or transport is not None
         self._owns_execution = execution_http_client is None
         self._execution_http = execution_http_client
-        if execution_mode != "central" and (not custom_control or execution_transport is not None):
+        if not custom_control or execution_transport is not None:
             self._execution_http = self._execution_http or httpx.AsyncClient(
                 transport=execution_transport, trust_env=False
             )
@@ -111,6 +112,8 @@ class AsyncBriq:
                 image=image,
                 wait_timeout=wait_timeout,
                 idempotency_key=idempotency_key,
+                execution_ready=self._execution_http is not None,
+                grants=self._grants,
             )
         )
         return AsyncSandbox(self, info)
@@ -286,8 +289,8 @@ class AsyncSandbox:
                 stdin=stdin,
                 timeout=timeout,
                 on_output=on_output,
-                execution_mode=self._client._execution_mode,
                 execution_ready=self._client._execution_http is not None,
+                grants=self._client._grants,
             )
         )
 
@@ -333,6 +336,7 @@ class AsyncSandbox:
 
     async def destroy(self) -> None:
         """Destroy it and wait until it is gone. Destroying one that is gone is fine."""
+        self._client._grants.pop(self.id, None)
         await self._client._run(f.destroy(self.id))
 
     async def __aenter__(self) -> AsyncSandbox:

@@ -39,16 +39,18 @@ Install: `pip install briq-cloud`. Python 3.10 or later. The only dependency is 
 ### Regional commands
 
 ```python
-with Briq(execution_mode="auto") as briq:
+with Briq() as briq:
     sandbox = briq.sandbox("bq_...")
     result = sandbox.exec(["python3", "--version"])
 ```
 
-`execution_mode` defaults to `"central"`. `"auto"` asks the API for regional access before each synchronous command and uses central execution when discovery explicitly reports it unsupported. Authentication, quota, network errors and invalid access descriptors do not trigger fallback. After regional submission, any uncertain reply raises `outcome_unknown`; the command is never sent again.
+A synchronous command up to 60 seconds without `on_output` asks the API for regional access first, and runs on the regional origin. When the API explicitly reports regional access unsupported, it runs through the API instead. Authentication, quota, network errors and invalid access descriptors do not trigger fallback. After regional submission, any uncertain reply raises `outcome_unknown`; the command is never sent again.
 
-`"regional"` requires regional access. It refuses commands over 60 seconds or with `on_output` before discovery. With `"auto"`, those commands keep using central execution. File operations and sandbox management use the central API in every mode. Availability depends on the connected API.
+Longer commands and commands with `on_output` use the API. A client given a custom `http_client` or `transport` stays on the API route unless you also pass `execution_http_client` or `execution_transport`. File operations and sandbox management use the API. Availability depends on the connected API.
 
-Regional execution uses a separate HTTP client with its own scoped credential. Its default connection ignores environment proxies and certificate overrides. If you supply `http_client` or `transport` for the central API, also supply a separate `execution_http_client` or `execution_transport` to use regional execution. Otherwise `"auto"` stays central and `"regional"` raises `unavailable`. A supplied execution client remains open when briq closes. Default client headers, cookies and authentication are not forwarded to execution origins; configure proxies and certificates on the separate execution client itself.
+`create_sandbox` also asks for access in the create request, so the first synchronous command makes no separate access call. The grant stays in memory and is used once.
+
+Regional execution uses a separate HTTP client with its own scoped credential. Its default connection ignores environment proxies and certificate overrides. If you supply `http_client` or `transport` for the central API, also supply a separate `execution_http_client` or `execution_transport` to use regional execution. Otherwise commands use the API route. A supplied execution client remains open when briq closes. Default client headers, cookies and authentication are not forwarded to execution origins; configure proxies and certificates on the separate execution client itself.
 
 ## Sandbox
 

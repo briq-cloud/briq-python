@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from briq_cloud import AsyncBriq, Briq, BriqError, ExecutionMode
+from briq_cloud import AsyncBriq, Briq, BriqError
 
 from .fake_api import FakeAPI, error
 
@@ -49,7 +49,7 @@ def configure(api: FakeAPI, descriptor: dict[str, Any] | None = None) -> None:
     api.fail["POST " + PATH + "/access"] = httpx.Response(200, json=descriptor or access())
 
 
-def test_central_default_does_not_discover(api: FakeAPI) -> None:
+def test_custom_control_without_execution_transport_does_not_discover(api: FakeAPI) -> None:
     configure(api)
     with Briq("test-key", transport=api.transport()) as client:
         client.create_sandbox().exec("true")
@@ -57,9 +57,8 @@ def test_central_default_does_not_discover(api: FakeAPI) -> None:
     assert api.count("POST", PATH + "/exec") == 1
 
 
-@pytest.mark.parametrize("mode", ["auto", "regional"])
 def test_separate_credentials_and_fresh_admission_per_command(
-    api: FakeAPI, mode: ExecutionMode
+    api: FakeAPI,
 ) -> None:
     configure(api)
     sent: list[httpx.Request] = []
@@ -84,7 +83,6 @@ def test_separate_credentials_and_fresh_admission_per_command(
             "test-key",
             http_client=control,
             execution_http_client=execution,
-            execution_mode=mode,
         ) as client,
     ):
         sandbox = client.create_sandbox()
@@ -111,7 +109,6 @@ def test_auto_falls_back_only_during_unsupported_discovery(api: FakeAPI, status:
         "test-key",
         transport=api.transport(),
         execution_transport=httpx.MockTransport(unexpected),
-        execution_mode="auto",
     ) as client:
         client.create_sandbox().exec("true")
     assert api.count("POST", PATH + "/exec") == 1
@@ -124,7 +121,6 @@ def test_auto_does_not_hide_discovery_refusal(api: FakeAPI, status: int) -> None
         "test-key",
         transport=api.transport(),
         execution_transport=httpx.MockTransport(unexpected),
-        execution_mode="auto",
     ) as client:
         sandbox = client.create_sandbox()
         with pytest.raises(BriqError):
@@ -158,7 +154,6 @@ def test_invalid_access_never_dispatches_or_falls_back(
             "test-key",
             transport=api.transport(),
             execution_transport=httpx.MockTransport(unexpected),
-            execution_mode="auto",
         ) as client,
         pytest.raises(BriqError) as raised,
     ):
@@ -191,41 +186,12 @@ def test_uncertain_regional_command_is_sent_once_without_central_fallback(
             "test-key",
             transport=api.transport(),
             execution_transport=httpx.MockTransport(regional),
-            execution_mode="auto",
         ) as client,
         pytest.raises(BriqError) as raised,
     ):
         client.create_sandbox().exec("true")
     assert raised.value.code == "outcome_unknown"
     assert len(calls) == 1
-    assert api.count("POST", PATH + "/exec") == 0
-
-
-def test_custom_control_requires_separate_transport(api: FakeAPI) -> None:
-    with Briq("test-key", transport=api.transport(), execution_mode="auto") as client:
-        client.create_sandbox().exec("true")
-    assert api.count("POST", PATH + "/access") == 0
-    with (
-        Briq("test-key", transport=api.transport(), execution_mode="regional") as client,
-        pytest.raises(BriqError) as raised,
-    ):
-        client.sandbox("bq_1").exec("true")
-    assert raised.value.code == "unavailable"
-
-
-def test_regional_async_refuses_before_discovery(api: FakeAPI) -> None:
-    with (
-        Briq(
-            "test-key",
-            transport=api.transport(),
-            execution_transport=httpx.MockTransport(unexpected),
-            execution_mode="regional",
-        ) as client,
-        pytest.raises(BriqError) as raised,
-    ):
-        client.create_sandbox().exec("true", timeout=61)
-    assert raised.value.code == "unsupported"
-    assert api.count("POST", PATH + "/access") == 0
     assert api.count("POST", PATH + "/exec") == 0
 
 
@@ -244,7 +210,6 @@ def test_async_client_uses_separate_transport_and_never_replays(api: FakeAPI) ->
             "test-key",
             transport=api.transport(),
             execution_transport=httpx.MockTransport(regional),
-            execution_mode="auto",
         ) as client:
             sandbox = await client.create_sandbox()
             assert (await sandbox.exec("true")).stdout == "regional\n"
@@ -274,7 +239,6 @@ def test_invalid_regional_result_is_unknown(api: FakeAPI, kind: str) -> None:
         Briq(
             "test-key",
             transport=api.transport(),
-            execution_mode="regional",
             execution_transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload)),
         ) as client,
         pytest.raises(BriqError) as raised,
@@ -302,7 +266,6 @@ def test_regional_capture_and_transport_envelope(api: FakeAPI, asynchronous: boo
         async with AsyncBriq(
             "test-key",
             transport=api.transport(),
-            execution_mode="regional",
             execution_transport=httpx.MockTransport(regional),
         ) as client:
             sandbox = await client.create_sandbox()
@@ -316,7 +279,6 @@ def test_regional_capture_and_transport_envelope(api: FakeAPI, asynchronous: boo
         with Briq(
             "test-key",
             transport=api.transport(),
-            execution_mode="regional",
             execution_transport=httpx.MockTransport(regional),
         ) as client:
             answer = client.create_sandbox().exec("true", timeout=60)
@@ -330,14 +292,93 @@ def test_auto_long_command_keeps_async_central_path(api: FakeAPI) -> None:
     with Briq(
         "test-key",
         transport=api.transport(),
-        execution_mode="auto",
         execution_transport=httpx.MockTransport(unexpected),
     ) as client:
         assert client.create_sandbox().exec("true", timeout=61).exit_code == 0
     assert api.count("POST", PATH + "/access") == 0
 
 
-def test_invalid_mode_refuses_before_transport_creation() -> None:
-    with pytest.raises(BriqError) as raised:
-        Briq("test-key", execution_mode="invalid")  # type: ignore[arg-type]
-    assert raised.value.code == "invalid_argument"
+def test_create_answer_grant_serves_first_command_without_access_call(
+    api: FakeAPI,
+) -> None:
+    configure(api)
+    api.create_access = access()
+    sent: list[httpx.Request] = []
+
+    def regional(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=result())
+
+    with (
+        httpx.Client(transport=api.transport()) as control,
+        httpx.Client(transport=httpx.MockTransport(regional)) as execution,
+        Briq(
+            "test-key",
+            http_client=control,
+            execution_http_client=execution,
+        ) as client,
+    ):
+        sandbox = client.create_sandbox()
+        assert "scoped-execution-token" not in repr(sandbox)
+        assert sandbox.exec("true").stdout == "regional\n"
+        assert sandbox.exec("true").stdout == "regional\n"
+    create = next(r for r in api.requests if r.method == "POST" and r.path == "/v1/briqs")
+    assert create.body["access"] == {"version": 1, "operations": ["exec"]}
+    assert api.count("POST", PATH + "/access") == 1
+    assert sent[0].headers["authorization"] == "Bearer scoped-execution-token"
+
+
+def test_expired_create_grant_falls_back_to_access(api: FakeAPI) -> None:
+    configure(api)
+    api.create_access = access(
+        expiresAt=(datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+    )
+    with (
+        httpx.Client(transport=api.transport()) as control,
+        httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=result()))
+        ) as execution,
+        Briq(
+            "test-key",
+            http_client=control,
+            execution_http_client=execution,
+        ) as client,
+    ):
+        client.create_sandbox().exec("true")
+    assert api.count("POST", PATH + "/access") == 1
+
+
+def test_custom_control_create_does_not_ask_for_access(api: FakeAPI) -> None:
+    with Briq("test-key", transport=api.transport()) as client:
+        client.create_sandbox()
+    create = next(r for r in api.requests if r.method == "POST" and r.path == "/v1/briqs")
+    assert "access" not in create.body
+
+
+def test_kept_grants_are_capped_and_expired_ones_dropped() -> None:
+    from briq_cloud._execution import MAX_KEPT_GRANTS, Access, keep_grant
+
+    now = datetime.now(timezone.utc).timestamp()
+    grants: dict[str, Access] = {"old": Access("https://x.example", "t", now - 10)}
+    for n in range(MAX_KEPT_GRANTS + 5):
+        keep_grant(grants, f"bq_{n}", Access("https://x.example", "t", now + 30))
+    assert "old" not in grants
+    assert len(grants) == MAX_KEPT_GRANTS
+    assert "bq_0" not in grants and f"bq_{MAX_KEPT_GRANTS + 4}" in grants
+
+
+def test_failed_boot_drops_the_create_grant(api: FakeAPI) -> None:
+    api.create_access = access()
+    api.create_state = "error"
+    with (
+        httpx.Client(transport=api.transport()) as control,
+        httpx.Client(transport=httpx.MockTransport(unexpected)) as execution,
+        Briq(
+            "test-key",
+            http_client=control,
+            execution_http_client=execution,
+        ) as client,
+    ):
+        with pytest.raises(BriqError):
+            client.create_sandbox()
+        assert client._grants == {}

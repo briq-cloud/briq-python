@@ -48,6 +48,7 @@ class Exec:
 class FakeAPI:
     #: ``creating`` makes a new sandbox start as such and run after ``boot_polls`` reads.
     create_state: str = "running"
+    create_access: dict[str, Any] | None = None
     boot_polls: int = 0
     literal_secrets: bool = True
     #: What a command does: ``cmd -> Exec``. Raising ``httpx`` errors simulates the network.
@@ -155,7 +156,14 @@ class FakeAPI:
         return self._created(id)
 
     def _created(self, id: str) -> httpx.Response:
-        payload = {"briqs": [self._row(id)], "outputs": {}, "recipe": "sandbox", "costLine": ""}
+        payload: dict[str, Any] = {
+            "briqs": [self._row(id)],
+            "outputs": {},
+            "recipe": "sandbox",
+            "costLine": "",
+        }
+        if self.create_access is not None:
+            payload["access"] = {id: self.create_access}
         return httpx.Response(201, json=payload)
 
     def _get(self, id: str) -> httpx.Response:

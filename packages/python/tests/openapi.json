@@ -1810,6 +1810,38 @@
                 "type": "integer",
                 "maximum": 300000,
                 "default": 120000
+              },
+              "access": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "number",
+                    "enum": [
+                      1
+                    ]
+                  },
+                  "operations": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "exec"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 1
+                  },
+                  "maxCommands": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  }
+                },
+                "required": [
+                  "version",
+                  "operations"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -2050,6 +2082,38 @@
                 "type": "integer",
                 "maximum": 300000,
                 "default": 120000
+              },
+              "access": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "number",
+                    "enum": [
+                      1
+                    ]
+                  },
+                  "operations": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "exec"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 1
+                  },
+                  "maxCommands": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  }
+                },
+                "required": [
+                  "version",
+                  "operations"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -2086,6 +2150,38 @@
                 "type": "integer",
                 "maximum": 300000,
                 "default": 120000
+              },
+              "access": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "number",
+                    "enum": [
+                      1
+                    ]
+                  },
+                  "operations": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "exec"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 1
+                  },
+                  "maxCommands": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  }
+                },
+                "required": [
+                  "version",
+                  "operations"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -2397,6 +2493,79 @@
           },
           "costLine": {
             "type": "string"
+          },
+          "access": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "number",
+                  "enum": [
+                    1
+                  ]
+                },
+                "briqId": {
+                  "type": "string"
+                },
+                "region": {
+                  "type": "string"
+                },
+                "origin": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "operations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "exec"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 1
+                },
+                "transports": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "http"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 1
+                },
+                "token": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "routeGeneration": {
+                  "type": "string"
+                },
+                "maxCommands": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              },
+              "required": [
+                "version",
+                "briqId",
+                "region",
+                "origin",
+                "operations",
+                "transports",
+                "token",
+                "expiresAt",
+                "routeGeneration"
+              ],
+              "additionalProperties": false
+            }
           },
           "ready": {
             "type": "boolean"

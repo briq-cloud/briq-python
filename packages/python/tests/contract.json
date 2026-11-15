@@ -46,7 +46,10 @@
         "env": "object",
         "env.*.secret": "string",
         "env.*.value": "string",
-        "env.*.literal": "boolean"
+        "env.*.literal": "boolean",
+        "access": "object",
+        "access.version": "integer",
+        "access.operations": "array"
       },
       "responses": { "201": { "$briqs": true } }
     },
