@@ -14,7 +14,7 @@ from . import _flows as f
 from ._config import headers, resolve, timeout_of
 from ._errors import BriqError
 from ._execution import Access
-from ._models import ExecResult, FileInfo, OutputChunk, SandboxInfo
+from ._models import ExecResult, FileInfo, OutputChunk, SandboxInfo, SandboxStatus, Volume
 
 T = TypeVar("T")
 
@@ -121,6 +121,15 @@ class AsyncBriq:
     async def sandbox(self, id: str) -> AsyncSandbox:
         """Reconnect to a sandbox by id. It must exist: ``not_found`` otherwise."""
         return AsyncSandbox(self, await self._run(f.get_sandbox(id)))
+
+    async def sandbox_status(self, id: str) -> SandboxStatus:
+        """Read safe target status; supported by sandbox-scoped credentials."""
+        return await self._run(f.sandbox_status(id))
+
+    @property
+    def volumes(self) -> AsyncVolumes:
+        """The team's named volumes, which a briq starts from and refreshes."""
+        return AsyncVolumes(self)
 
     # --- the driver ---
 
@@ -245,6 +254,29 @@ class AsyncBriq:
                 thrown = failure
             else:
                 answer = task.result()
+
+
+class AsyncVolumes:
+    """The team's volumes. A briq that publishes into one makes it: there is no create."""
+
+    def __init__(self, client: AsyncBriq) -> None:
+        self._client = client
+
+    async def list(self) -> list[Volume]:
+        """The volumes that still exist, most recently used first."""
+        return await self._client._run(f.list_volumes())
+
+    async def get(self, id: str) -> Volume:
+        """One volume, deleted ones too: ``not_found`` for an id of another team."""
+        return await self._client._run(f.get_volume(id))
+
+    async def update(self, id: str, *, idle_days: int) -> Volume:
+        """Days a volume may go unused before it is deleted: 1 to 30."""
+        return await self._client._run(f.update_volume(id, idle_days))
+
+    async def delete(self, id: str) -> Volume:
+        """Delete it: it is ``deleting`` at once, and briqs that name it start empty."""
+        return await self._client._run(f.delete_volume(id))
 
 
 class AsyncSandbox:

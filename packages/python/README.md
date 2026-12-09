@@ -36,6 +36,20 @@ Install: `pip install briq-cloud`. Python 3.10 or later. The only dependency is 
 
 `timeout` is the seconds one request may take. The client reads the usual proxy and certificate variables (`HTTPS_PROXY`, `SSL_CERT_FILE`). To set up the connection yourself, pass `http_client=` an `httpx.Client` (`httpx.AsyncClient` for `AsyncBriq`): it is used as it is, `close` leaves it open, and a redirect is never followed, whatever it says. `transport` takes an `httpx` transport, for tests.
 
+### One sandbox
+
+```python
+with Briq() as briq:
+    status = briq.sandbox_status("bq_example")
+    print(status.state, status.cost_cents_so_far)
+```
+
+Set `BRIQ_API_KEY` to the `bq_sbox_…` credential.
+`AsyncBriq.sandbox_status(id)` provides the same safe projection, awaited.
+Sandbox credentials support only this method in the Python client.
+`sandbox(id)` requires full status and a team credential; it cannot reconnect with a sandbox credential.
+Use REST for delegated commands and files. See the [support matrix](https://briq.cloud/docs/concepts/keys-and-policy#one-sandbox).
+
 ### Regional commands
 
 ```python

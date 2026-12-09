@@ -100,6 +100,12 @@ def _check_field(
     ok = {kind} | ({"integer", "number"} if kind in ("integer", "number") else set())
     if not types & ok:
         return [f"{where}: field '{path}' is {sorted(map(str, types))}, the client reads {kind}"]
+    if (
+        isinstance(want, dict)
+        and want.get("nullable")
+        and not any(s.get("nullable") for s in schemas)
+    ):
+        return [f"{where}: field '{path}' is no longer nullable, the client reads null"]
     if values:
         offered = {v for s in schemas for v in s.get("enum", [])}
         if offered and not set(values) <= offered:

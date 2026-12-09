@@ -8,6 +8,7 @@ or retypes a field the client uses, this fails after a refresh.
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 
 import pytest
@@ -22,6 +23,17 @@ def spec() -> dict[str, Any]:
 
 def test_the_api_still_offers_what_the_client_uses(spec: dict[str, Any]) -> None:
     assert problems(load_contract(), spec) == []
+
+
+def test_egress_hosts_pattern_accepts_uppercase_ascii_and_rejects_unicode(
+    spec: dict[str, Any],
+) -> None:
+    item = spec["components"]["schemas"]["BriqSpec"]["properties"]["egress"]["properties"]["hosts"][
+        "items"
+    ]
+    pattern = item["pattern"]
+    assert re.fullmatch(pattern, "API.Example.COM")
+    assert not re.fullmatch(pattern, "éxample.com")
 
 
 def test_the_snapshot_holds_every_operation_of_the_contract(spec: dict[str, Any]) -> None:
@@ -50,6 +62,12 @@ def test_a_retyped_response_field_is_caught(spec: dict[str, Any]) -> None:
     broken = copy.deepcopy(spec)
     _schema(broken, "POST /v1/briqs/{id}/exec", "200")["properties"]["stdout"] = {"type": "array"}
     assert any("stdout" in p and "array" in p for p in problems(load_contract(), broken))
+
+
+def test_a_field_that_stops_being_nullable_is_caught(spec: dict[str, Any]) -> None:
+    broken = copy.deepcopy(spec)
+    del _schema(broken, "GET /v1/volumes/{id}", "200")["properties"]["expiresAt"]["nullable"]
+    assert any("expiresAt" in p and "nullable" in p for p in problems(load_contract(), broken))
 
 
 def test_a_removed_enum_value_is_caught(spec: dict[str, Any]) -> None:

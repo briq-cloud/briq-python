@@ -58,6 +58,92 @@ class SandboxInfo:
     error: str | None
     #: The team the sandbox belongs to.
     team_id: str | None = None
+    #: When the provider accepted the create and the sandbox got its machine; ``None`` until then,
+    #: and for a sandbox made before the API recorded it. Never moved by a stop or a start.
+    placed_at: datetime | None = None
+    #: When the create finished: running, healthcheck passed. Same rules as ``placed_at``.
+    ready_at: datetime | None = None
+    #: The digest (``sha256:…``) of the image the host ran; ``None`` when it was not reported.
+    image_digest: str | None = None
+    #: An opaque id of the host the sandbox runs on (``hst_…``): two sandboxes of one team share a
+    #: host exactly when their ids are equal. ``None`` when unknown. Not the host's name.
+    host: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxStatus:
+    """Target status without configuration, network addresses or access credentials."""
+
+    id: str
+    name: str
+    size: str
+    state: str
+    sleep: str
+    created_at: datetime
+    started_at: datetime | None
+    sleeps_at: datetime | None
+    last_used_at: datetime | None
+    cost_cents_so_far: float
+
+
+@dataclass(frozen=True, slots=True)
+class Volume:
+    """A team's named volume: briqs start from it with ``volume.from``, ``publish`` refreshes it."""
+
+    id: str
+    name: str
+    #: Its size in GB, counted as disk held from its first publish until it is deleted or lost.
+    gb: int
+    #: ``pending`` (named, nothing published yet), ``live``, ``lost``, ``deleting`` or ``deleted``.
+    state: str
+    #: How many times it was published.
+    generation: int
+    #: Days without a restore or a publish before it is deleted (1 to 30).
+    idle_days: int
+    last_used_at: datetime
+    #: When the idle limit deletes it; ``None`` while a briq is attached or it is being deleted.
+    expires_at: datetime | None
+    #: The briqs attached to it now.
+    briqs: tuple[str, ...]
+    deleted_at: datetime | None
+
+
+def parse_volume(row: Any) -> Volume:
+    """A volume of the API as a ``Volume``."""
+    try:
+        return Volume(
+            id=str(row["id"]),
+            name=str(row["name"]),
+            gb=int(row["gb"]),
+            state=str(row["state"]),
+            generation=int(row["generation"]),
+            idle_days=int(row["idleDays"]),
+            last_used_at=parse_time(row["lastUsedAt"]),
+            expires_at=parse_time(row["expiresAt"]) if row.get("expiresAt") else None,
+            briqs=tuple(str(b) for b in row["briqs"]),
+            deleted_at=parse_time(row["deletedAt"]) if row.get("deletedAt") else None,
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise BriqError("provider", "briq sent a volume the client cannot read") from None
+
+
+def parse_sandbox_status(row: Any) -> SandboxStatus:
+    """Read the safe status projection, separately from a full sandbox."""
+    try:
+        return SandboxStatus(
+            id=str(row["id"]),
+            name=str(row["name"]),
+            size=str(row["size"]),
+            state=str(row["state"]),
+            sleep=str(row["sleep"]),
+            created_at=parse_time(row["createdAt"]),
+            started_at=parse_time(row["startedAt"]) if row["startedAt"] else None,
+            sleeps_at=parse_time(row["sleepsAt"]) if row["sleepsAt"] else None,
+            last_used_at=parse_time(row["lastUsedAt"]) if row["lastUsedAt"] else None,
+            cost_cents_so_far=float(row["costCentsSoFar"]),
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise BriqError("provider", "briq sent a status the client cannot read") from None
 
 
 def parse_time(value: Any) -> datetime:
@@ -72,6 +158,8 @@ def parse_time(value: Any) -> datetime:
 def parse_sandbox(row: Any) -> SandboxInfo:
     """A briq of the API as a ``SandboxInfo``."""
     try:
+        timings = row.get("timings") or {}
+        placement = row.get("placement") or {}
         return SandboxInfo(
             id=str(row["id"]),
             name=str(row["name"]),
@@ -84,6 +172,10 @@ def parse_sandbox(row: Any) -> SandboxInfo:
             cost_cents_so_far=float(row["costCentsSoFar"]),
             error=row.get("error"),
             team_id=row["teamId"] if isinstance(row.get("teamId"), str) else None,
+            placed_at=parse_time(timings["placedAt"]) if timings.get("placedAt") else None,
+            ready_at=parse_time(timings["readyAt"]) if timings.get("readyAt") else None,
+            image_digest=row["imageDigest"] if isinstance(row.get("imageDigest"), str) else None,
+            host=placement["host"] if isinstance(placement.get("host"), str) else None,
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise BriqError("provider", "briq sent a sandbox the client cannot read") from None

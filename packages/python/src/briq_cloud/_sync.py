@@ -13,7 +13,7 @@ from . import _flows as f
 from ._config import headers, resolve, timeout_of
 from ._errors import BriqError
 from ._execution import Access
-from ._models import ExecResult, FileInfo, OutputChunk, SandboxInfo
+from ._models import ExecResult, FileInfo, OutputChunk, SandboxInfo, SandboxStatus, Volume
 
 T = TypeVar("T")
 
@@ -118,6 +118,15 @@ class Briq:
     def sandbox(self, id: str) -> Sandbox:
         """Reconnect to a sandbox by id. It must exist: ``not_found`` otherwise."""
         return Sandbox(self, self._run(f.get_sandbox(id)))
+
+    def sandbox_status(self, id: str) -> SandboxStatus:
+        """Read safe target status; supported by sandbox-scoped credentials."""
+        return self._run(f.sandbox_status(id))
+
+    @property
+    def volumes(self) -> Volumes:
+        """The team's named volumes, which a briq starts from and refreshes."""
+        return Volumes(self)
 
     # --- the driver ---
 
@@ -230,6 +239,29 @@ class Briq:
                 answer = self._perform(step)
             except Exception as exc:
                 thrown = exc
+
+
+class Volumes:
+    """The team's volumes. A briq that publishes into one makes it: there is no create."""
+
+    def __init__(self, client: Briq) -> None:
+        self._client = client
+
+    def list(self) -> list[Volume]:
+        """The volumes that still exist, most recently used first."""
+        return self._client._run(f.list_volumes())
+
+    def get(self, id: str) -> Volume:
+        """One volume, deleted ones too: ``not_found`` for an id of another team."""
+        return self._client._run(f.get_volume(id))
+
+    def update(self, id: str, *, idle_days: int) -> Volume:
+        """Days a volume may go unused before it is deleted: 1 to 30."""
+        return self._client._run(f.update_volume(id, idle_days))
+
+    def delete(self, id: str) -> Volume:
+        """Delete it: it is ``deleting`` at once, and briqs that name it start empty."""
+        return self._client._run(f.delete_volume(id))
 
 
 class Sandbox:

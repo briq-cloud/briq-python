@@ -33,6 +33,25 @@ def test_create_sends_one_post_with_an_idempotency_key(briq: Briq, api: FakeAPI)
     assert sandbox.info.sleeps_at is None and sandbox.info.created_at.year == 2026
 
 
+def test_create_reports_its_timings_and_image_digest(briq: Briq) -> None:
+    info = briq.create_sandbox().info
+    assert info.placed_at is not None and info.ready_at is not None
+    assert info.placed_at <= info.ready_at
+    assert info.image_digest == "sha256:" + "a" * 64
+
+
+def test_create_reports_an_opaque_host_id(briq: Briq) -> None:
+    assert briq.create_sandbox().info.host == "hst_" + "b" * 24
+
+
+def test_a_sandbox_from_before_the_stamps_has_none(briq: Briq, api: FakeAPI) -> None:
+    sandbox = briq.create_sandbox()
+    row = api.sandboxes[sandbox.id]
+    del row["timings"], row["imageDigest"], row["placement"]
+    info = sandbox.refresh()
+    assert (info.placed_at, info.ready_at, info.image_digest, info.host) == (None, None, None, None)
+
+
 def test_create_waits_until_it_runs(briq: Briq, api: FakeAPI) -> None:
     api.create_state, api.boot_polls = "creating", 2
     assert briq.create_sandbox().info.state == "running"

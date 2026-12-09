@@ -9,6 +9,7 @@
     "agent-home",
     "android-emulator",
     "bun",
+    "capy-dock",
     "chrome",
     "desktop",
     "duckdb",
@@ -74,11 +75,15 @@
                         },
                         "literalEnvSecrets": {
                           "type": "boolean"
+                        },
+                        "sandboxScopedCredentials": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "briqLabels",
-                        "literalEnvSecrets"
+                        "literalEnvSecrets",
+                        "sandboxScopedCredentials"
                       ]
                     },
                     "availableSizes": {
@@ -271,6 +276,156 @@
                     "maxFileBytes",
                     "team",
                     "key"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "nullable": true
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/briqs/{id}/status": {
+      "get": {
+        "tags": [
+          "briqs"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sandbox": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "size": {
+                          "type": "string",
+                          "enum": [
+                            "pico",
+                            "micro",
+                            "nano",
+                            "small",
+                            "medium",
+                            "large",
+                            "xlarge"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "creating",
+                            "running",
+                            "stopping",
+                            "stopped",
+                            "sleeping",
+                            "starting",
+                            "resizing",
+                            "moving",
+                            "destroying",
+                            "destroyed",
+                            "error"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "sleep": {
+                          "type": "string",
+                          "pattern": "^(?:never|[1-9][0-9]{0,4}[mhd])$"
+                        },
+                        "sleepsAt": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "lastUsedAt": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "costCentsSoFar": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "size",
+                        "state",
+                        "createdAt",
+                        "startedAt",
+                        "sleep",
+                        "sleepsAt",
+                        "lastUsedAt",
+                        "costCentsSoFar"
+                      ]
+                    },
+                    "costLine": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sandbox",
+                    "costLine"
                   ]
                 }
               }
@@ -592,6 +747,18 @@
             },
             "required": false,
             "name": "wait",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "publish",
             "in": "query"
           }
         ],
@@ -1034,6 +1201,588 @@
                     "routeGeneration"
                   ],
                   "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "nullable": true
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/volumes": {
+      "get": {
+        "tags": [
+          "volumes"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "volumes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "gb": {
+                            "type": "integer"
+                          },
+                          "region": {
+                            "type": "string"
+                          },
+                          "generation": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "live",
+                              "deleting",
+                              "deleted",
+                              "lost"
+                            ]
+                          },
+                          "idleDays": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 30
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "briqs": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "publishedBy": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "publishedAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "deletedAt": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "gb",
+                          "region",
+                          "generation",
+                          "state",
+                          "idleDays",
+                          "lastUsedAt",
+                          "expiresAt",
+                          "briqs",
+                          "publishedBy",
+                          "publishedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "volumes"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "nullable": true
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/volumes/{id}": {
+      "get": {
+        "tags": [
+          "volumes"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "gb": {
+                      "type": "integer"
+                    },
+                    "region": {
+                      "type": "string"
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "live",
+                        "deleting",
+                        "deleted",
+                        "lost"
+                      ]
+                    },
+                    "idleDays": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 30
+                    },
+                    "lastUsedAt": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "briqs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "publishedBy": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "publishedAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "deletedAt": {
+                      "type": "string",
+                      "nullable": true,
+                      "default": null
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "gb",
+                    "region",
+                    "generation",
+                    "state",
+                    "idleDays",
+                    "lastUsedAt",
+                    "expiresAt",
+                    "briqs",
+                    "publishedBy",
+                    "publishedAt"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "nullable": true
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "volumes"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "idleDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  }
+                },
+                "required": [
+                  "idleDays"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "gb": {
+                      "type": "integer"
+                    },
+                    "region": {
+                      "type": "string"
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "live",
+                        "deleting",
+                        "deleted",
+                        "lost"
+                      ]
+                    },
+                    "idleDays": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 30
+                    },
+                    "lastUsedAt": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "briqs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "publishedBy": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "publishedAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "deletedAt": {
+                      "type": "string",
+                      "nullable": true,
+                      "default": null
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "gb",
+                    "region",
+                    "generation",
+                    "state",
+                    "idleDays",
+                    "lastUsedAt",
+                    "expiresAt",
+                    "briqs",
+                    "publishedBy",
+                    "publishedAt"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "nullable": true
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "volumes"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "gb": {
+                      "type": "integer"
+                    },
+                    "region": {
+                      "type": "string"
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "live",
+                        "deleting",
+                        "deleted",
+                        "lost"
+                      ]
+                    },
+                    "idleDays": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 30
+                    },
+                    "lastUsedAt": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "briqs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "publishedBy": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "publishedAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "deletedAt": {
+                      "type": "string",
+                      "nullable": true,
+                      "default": null
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "gb",
+                    "region",
+                    "generation",
+                    "state",
+                    "idleDays",
+                    "lastUsedAt",
+                    "expiresAt",
+                    "briqs",
+                    "publishedBy",
+                    "publishedAt"
+                  ]
                 }
               }
             }
@@ -1851,6 +2600,25 @@
           {
             "type": "object",
             "properties": {
+              "egress": {
+                "type": "object",
+                "properties": {
+                  "hosts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 253,
+                      "pattern": "^[A-Za-z0-9.-]+$"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "hosts"
+                ],
+                "additionalProperties": false
+              },
               "image": {
                 "type": "string",
                 "minLength": 3,
@@ -1969,7 +2737,8 @@
                 },
                 "required": [
                   "gb"
-                ]
+                ],
+                "additionalProperties": false
               },
               "files": {
                 "type": "object",
@@ -2206,12 +2975,42 @@
             "maxLength": 255,
             "pattern": "^[a-z0-9][a-z0-9._\\/-]*(?::[\\w.-]+)?(?:@sha256:[a-f0-9]{64})?$"
           },
+          "egress": {
+            "type": "object",
+            "properties": {
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 253,
+                  "pattern": "^[A-Za-z0-9.-]+$"
+                },
+                "maxItems": 100
+              }
+            },
+            "required": [
+              "hosts"
+            ],
+            "additionalProperties": false
+          },
           "onExit": {
             "type": "string",
             "enum": [
               "retain",
               "destroy"
             ]
+          },
+          "restart": {
+            "type": "string",
+            "enum": [
+              "on-failure",
+              "never"
+            ]
+          },
+          "ttl": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,4}[mhd]$"
           },
           "labels": {
             "type": "object",
@@ -2354,6 +3153,15 @@
                 "maximum": 500,
                 "default": 2
               },
+              "from": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 63,
+                "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"
+              },
+              "publish": {
+                "type": "boolean"
+              },
               "copy": {
                 "type": "string",
                 "enum": [
@@ -2405,6 +3213,12 @@
               "resume"
             ],
             "additionalProperties": false
+          },
+          "readsBootSecrets": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
           },
           "files": {
             "type": "object",
@@ -2810,6 +3624,32 @@
             "type": "string",
             "format": "date-time"
           },
+          "timings": {
+            "type": "object",
+            "properties": {
+              "placedAt": {
+                "type": "string",
+                "nullable": true,
+                "format": "date-time",
+                "default": null
+              },
+              "readyAt": {
+                "type": "string",
+                "nullable": true,
+                "format": "date-time",
+                "default": null
+              }
+            },
+            "default": {
+              "placedAt": null,
+              "readyAt": null
+            }
+          },
+          "imageDigest": {
+            "type": "string",
+            "nullable": true,
+            "default": null
+          },
           "startedAt": {
             "type": "string",
             "nullable": true,
@@ -2820,6 +3660,23 @@
             "enum": [
               "retain",
               "destroy"
+            ]
+          },
+          "restart": {
+            "type": "string",
+            "enum": [
+              "on-failure",
+              "never"
+            ]
+          },
+          "ttl": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,4}[mhd]$"
+          },
+          "readsBootSecrets": {
+            "type": "boolean",
+            "enum": [
+              true
             ]
           },
           "sleep": {
@@ -2858,7 +3715,9 @@
               "credits",
               "user",
               "provider",
-              "exited"
+              "exited",
+              "blocked",
+              "abuse_suspended"
             ],
             "default": null
           },
@@ -2882,6 +3741,20 @@
               "code",
               "oomKilled",
               "at"
+            ]
+          },
+          "crashLoop": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "since": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "default": null,
+            "required": [
+              "since"
             ]
           },
           "files": {
@@ -2913,6 +3786,19 @@
             "nullable": true,
             "default": null
           },
+          "placement": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string",
+                "nullable": true,
+                "default": null
+              }
+            },
+            "default": {
+              "host": null
+            }
+          },
           "volume": {
             "type": "object",
             "nullable": true,
@@ -2922,6 +3808,69 @@
               },
               "gb": {
                 "type": "integer"
+              },
+              "from": {
+                "type": "object",
+                "properties": {
+                  "volume": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "generation": {
+                    "type": "integer",
+                    "nullable": true,
+                    "minimum": 0
+                  },
+                  "restored": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "capacity",
+                      "busy",
+                      "stack",
+                      "size",
+                      "host_unavailable",
+                      "expired",
+                      "lost",
+                      "unsupported"
+                    ]
+                  },
+                  "published": {
+                    "type": "object",
+                    "properties": {
+                      "generation": {
+                        "type": "integer",
+                        "nullable": true,
+                        "minimum": 0
+                      },
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "unclean",
+                          "refused",
+                          "skipped",
+                          "stale",
+                          "deleting"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "generation"
+                    ]
+                  }
+                },
+                "required": [
+                  "volume",
+                  "name",
+                  "generation",
+                  "restored"
+                ]
               }
             },
             "default": null,
@@ -3012,7 +3961,8 @@
             },
             "required": [
               "gb"
-            ]
+            ],
+            "additionalProperties": false
           },
           "stack": {
             "type": "string",

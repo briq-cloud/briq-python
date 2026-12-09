@@ -25,7 +25,17 @@ from urllib.parse import quote
 
 from ._errors import BriqError, Code, envelope, refusal
 from ._execution import Access, keep_grant, parse_access
-from ._models import ExecResult, FileInfo, OutputChunk, SandboxInfo, parse_sandbox
+from ._models import (
+    ExecResult,
+    FileInfo,
+    OutputChunk,
+    SandboxInfo,
+    SandboxStatus,
+    Volume,
+    parse_sandbox,
+    parse_sandbox_status,
+    parse_volume,
+)
 
 T = TypeVar("T")
 
@@ -108,10 +118,10 @@ Flow = Generator[Request | Pause | Emit, Any, T]
 # --- helpers -----------------------------------------------------------------------------------
 
 
-def seg(value: str) -> str:
+def seg(value: str, what: str = "sandbox") -> str:
     """An id as one path segment, whatever it holds: a client must not reach another route."""
     if not value or value in (".", ".."):
-        raise BriqError("invalid_argument", "A sandbox id is required")
+        raise BriqError("invalid_argument", f"A {what} id is required")
     return quote(value, safe="")
 
 
@@ -317,6 +327,32 @@ def get_sandbox(id: str) -> Flow[SandboxInfo]:
     return _briq((yield from _call(Request("GET", f"/v1/briqs/{seg(id)}"))))
 
 
+def sandbox_status(id: str) -> Flow[SandboxStatus]:
+    data = yield from _call(Request("GET", f"/v1/briqs/{seg(id)}/status"))
+    return parse_sandbox_status(data.get("sandbox"))
+
+
+def list_volumes() -> Flow[list[Volume]]:
+    data = yield from _call(Request("GET", "/v1/volumes"))
+    rows = data.get("volumes")
+    if not isinstance(rows, list):
+        raise BriqError("provider", "The API did not answer with the volumes")
+    return [parse_volume(row) for row in rows]
+
+
+def get_volume(id: str) -> Flow[Volume]:
+    return parse_volume((yield from _call(Request("GET", f"/v1/volumes/{seg(id, 'volume')}"))))
+
+
+def update_volume(id: str, idle_days: int) -> Flow[Volume]:
+    request = Request("PATCH", f"/v1/volumes/{seg(id, 'volume')}", json={"idleDays": idle_days})
+    return parse_volume((yield from _call(request)))
+
+
+def delete_volume(id: str) -> Flow[Volume]:
+    return parse_volume((yield from _call(Request("DELETE", f"/v1/volumes/{seg(id, 'volume')}"))))
+
+
 def stop_sandbox(id: str, cold: bool = False) -> Flow[SandboxInfo]:
     body = {"mode": "cold"} if cold else None
     return _briq((yield from _call(Request("POST", f"/v1/briqs/{seg(id)}/stop", json=body))))
@@ -510,6 +546,10 @@ def _exec_http(
         )
     except NoAnswer as exc:
         raise (_unconfirmed() if access else _sent(exc)) from exc
+    if access and reply.status in (401, 403):
+        # The gateway answers these before it calls the authority: nothing ran. The grant was
+        # single use and is spent, so the API runs the command once.
+        return (yield from _exec_http(id, body, timeout))
     if not reply.ok:
         if access:
             raise refusal(reply.status, reply.headers, b"", "outcome_unknown")

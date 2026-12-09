@@ -114,6 +114,17 @@ def test_auto_falls_back_only_during_unsupported_discovery(api: FakeAPI, status:
     assert api.count("POST", PATH + "/exec") == 1
 
 
+def test_auto_runs_centrally_for_a_briq_with_no_regional_route(api: FakeAPI) -> None:
+    api.fail["POST " + PATH + "/access"] = error(404, "no_regional_route")
+    with Briq(
+        "test-key",
+        transport=api.transport(),
+        execution_transport=httpx.MockTransport(unexpected),
+    ) as client:
+        client.create_sandbox().exec("true")
+    assert api.count("POST", PATH + "/exec") == 1
+
+
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
 def test_auto_does_not_hide_discovery_refusal(api: FakeAPI, status: int) -> None:
     api.fail["POST " + PATH + "/access"] = error(status, "unauthorized")
@@ -178,8 +189,76 @@ def test_uncertain_regional_command_is_sent_once_without_central_fallback(
         if failure == "redirect":
             return httpx.Response(307, headers={"location": "https://elsewhere.example.com"})
         if failure == "refused":
-            return error(401, "unauthorized")
+            return error(400, "invalid_argument")
         return httpx.Response(200, json={"stdout": "incomplete"})
+
+    with (
+        Briq(
+            "test-key",
+            transport=api.transport(),
+            execution_transport=httpx.MockTransport(regional),
+        ) as client,
+        pytest.raises(BriqError) as raised,
+    ):
+        client.create_sandbox().exec("true")
+    assert raised.value.code == "outcome_unknown"
+    assert len(calls) == 1
+    assert api.count("POST", PATH + "/exec") == 0
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_gateway_refusal_before_dispatch_runs_centrally_once(api: FakeAPI, status: int) -> None:
+    configure(api)
+    calls: list[httpx.Request] = []
+
+    def regional(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return error(status, "unauthorized")
+
+    with Briq(
+        "test-key",
+        transport=api.transport(),
+        execution_transport=httpx.MockTransport(regional),
+    ) as client:
+        result = client.create_sandbox().exec("true")
+    assert result.stdout == "ok\n"
+    assert len(calls) == 1
+    assert api.count("POST", PATH + "/exec") == 1
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_async_gateway_refusal_before_dispatch_runs_centrally_once(
+    api: FakeAPI, status: int
+) -> None:
+    configure(api)
+    calls: list[httpx.Request] = []
+
+    def regional(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return error(status, "unauthorized")
+
+    async def main() -> None:
+        async with AsyncBriq(
+            "test-key",
+            transport=api.transport(),
+            execution_transport=httpx.MockTransport(regional),
+        ) as client:
+            sandbox = await client.create_sandbox()
+            assert (await sandbox.exec("true")).stdout == "ok\n"
+
+    asyncio.run(main())
+    assert len(calls) == 1
+    assert api.count("POST", PATH + "/exec") == 1
+
+
+@pytest.mark.parametrize("status", [400, 429, 503])
+def test_other_gateway_statuses_never_run_centrally(api: FakeAPI, status: int) -> None:
+    configure(api)
+    calls: list[httpx.Request] = []
+
+    def regional(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return error(status, "provider_error")
 
     with (
         Briq(

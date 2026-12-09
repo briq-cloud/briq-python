@@ -12,6 +12,10 @@
     "briq.sleep": "string",
     "briq.teamId": "string",
     "briq.createdAt": "string",
+    "briq.timings.placedAt": "string",
+    "briq.timings.readyAt": "string",
+    "briq.imageDigest": "string",
+    "briq.placement.host": "string",
     "briq.sleepsAt": "string",
     "briq.costCentsSoFar": "number",
     "briq.error": "string"
@@ -31,6 +35,23 @@
     {
       "op": "GET /v1/quota",
       "responses": { "200": { "features.literalEnvSecrets": "boolean", "team.id": "string" } }
+    },
+    {
+      "op": "GET /v1/briqs/{id}/status",
+      "responses": {
+        "200": {
+          "sandbox.id": "string",
+          "sandbox.name": "string",
+          "sandbox.size": "string",
+          "sandbox.state": "string",
+          "sandbox.sleep": "string",
+          "sandbox.createdAt": "string",
+          "sandbox.startedAt": "string",
+          "sandbox.sleepsAt": "string",
+          "sandbox.lastUsedAt": "string",
+          "sandbox.costCentsSoFar": "number"
+        }
+      }
     },
     {
       "op": "POST /v1/briqs",
@@ -101,6 +122,78 @@
           "token": "string",
           "expiresAt": "string",
           "routeGeneration": "string"
+        }
+      }
+    },
+    {
+      "op": "GET /v1/volumes",
+      "responses": {
+        "200": {
+          "volumes[].id": "string",
+          "volumes[].name": "string",
+          "volumes[].gb": "integer",
+          "volumes[].state": "string",
+          "volumes[].generation": "integer",
+          "volumes[].idleDays": "integer",
+          "volumes[].lastUsedAt": "string",
+          "volumes[].expiresAt": { "type": "string", "nullable": true },
+          "volumes[].briqs": "array",
+          "volumes[].deletedAt": { "type": "string", "nullable": true }
+        }
+      }
+    },
+    {
+      "op": "GET /v1/volumes/{id}",
+      "params": { "id": "path" },
+      "responses": {
+        "200": {
+          "id": "string",
+          "name": "string",
+          "gb": "integer",
+          "state": "string",
+          "generation": "integer",
+          "idleDays": "integer",
+          "lastUsedAt": "string",
+          "expiresAt": { "type": "string", "nullable": true },
+          "briqs": "array",
+          "deletedAt": { "type": "string", "nullable": true }
+        }
+      }
+    },
+    {
+      "op": "PATCH /v1/volumes/{id}",
+      "params": { "id": "path" },
+      "request": { "idleDays": "integer" },
+      "responses": {
+        "200": {
+          "id": "string",
+          "name": "string",
+          "gb": "integer",
+          "state": "string",
+          "generation": "integer",
+          "idleDays": "integer",
+          "lastUsedAt": "string",
+          "expiresAt": { "type": "string", "nullable": true },
+          "briqs": "array",
+          "deletedAt": { "type": "string", "nullable": true }
+        }
+      }
+    },
+    {
+      "op": "DELETE /v1/volumes/{id}",
+      "params": { "id": "path" },
+      "responses": {
+        "200": {
+          "id": "string",
+          "name": "string",
+          "gb": "integer",
+          "state": "string",
+          "generation": "integer",
+          "idleDays": "integer",
+          "lastUsedAt": "string",
+          "expiresAt": { "type": "string", "nullable": true },
+          "briqs": "array",
+          "deletedAt": { "type": "string", "nullable": true }
         }
       }
     },
