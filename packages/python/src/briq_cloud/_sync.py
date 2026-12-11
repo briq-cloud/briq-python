@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import queue
+import threading
 import time
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from types import TracebackType
 from typing import Any, TypeVar
@@ -12,12 +16,109 @@ import httpx
 from . import _flows as f
 from ._config import headers, resolve, timeout_of
 from ._errors import BriqError
-from ._execution import Access
+from ._execution import (
+    FALLBACK_HOLDOFF,
+    MAX_BACKGROUND,
+    Access,
+    AccessMode,
+    Fetch,
+    Fetches,
+    access_mode,
+)
 from ._models import ExecResult, FileInfo, OutputChunk, SandboxInfo, SandboxStatus, Volume
 
 T = TypeVar("T")
 
 _pause = time.sleep  # a name of its own, so tests can skip the waits
+
+
+#: How long a worker waits for a fetch before it ends: an idle client holds no thread.
+_IDLE_SECONDS = 2.0
+
+
+_POOLS: weakref.WeakSet[_Workers] = weakref.WeakSet()
+
+
+def _forget_the_parents_threads() -> None:
+    """A forked child has none of its parent's threads, and a lock the parent held at the fork
+    stays held: every pool starts again, without taking the old lock."""
+    for pool in list(_POOLS):
+        pool._reset()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_the_parents_threads)
+
+
+class _Workers:
+    """Daemon threads for the background fetches of access: at most ``MAX_BACKGROUND`` at a time,
+    the rest wait in order. A thread ends after ``_IDLE_SECONDS`` without work, never keeps the
+    process from ending, and does not keep the client alive."""
+
+    def __init__(self, work: Callable[[Fetch], None]) -> None:
+        self._work = weakref.WeakMethod(work)
+        self._reset()
+        _POOLS.add(self)
+
+    def _reset(self) -> None:
+        self._queue: queue.SimpleQueue[Fetch | None] = queue.SimpleQueue()
+        self._lock = threading.Lock()
+        self._threads: set[threading.Thread] = set()
+        self._queued = 0
+        self._busy = 0
+
+    def submit(self, fetch: Fetch) -> None:
+        with self._lock:
+            self._queued += 1
+            if (
+                len(self._threads) - self._busy < self._queued
+                and len(self._threads) < MAX_BACKGROUND
+            ):
+                thread = threading.Thread(
+                    target=_work_loop, args=(self,), name="briq-access", daemon=True
+                )
+                self._threads.add(thread)
+                thread.start()
+            self._queue.put(fetch)
+
+    def stop(self) -> None:
+        with self._lock:
+            for _ in self._threads:
+                self._queue.put(None)
+
+    def alive(self) -> int:
+        with self._lock:
+            return len(self._threads)
+
+
+def _work_loop(workers: _Workers) -> None:
+    me = threading.current_thread()
+    try:
+        while True:
+            try:
+                fetch = workers._queue.get(timeout=_IDLE_SECONDS)
+            except queue.Empty:
+                with workers._lock:
+                    if workers._queued == 0:
+                        workers._threads.discard(me)
+                        return
+                continue
+            if fetch is None:
+                return
+            with workers._lock:
+                workers._queued -= 1
+                workers._busy += 1
+            try:
+                work = workers._work()
+                if work is not None and not fetch.cancelled:
+                    work(fetch)
+                del work
+            finally:
+                with workers._lock:
+                    workers._busy -= 1
+    finally:
+        with workers._lock:
+            workers._threads.discard(me)
 
 
 class Briq:
@@ -33,6 +134,12 @@ class Briq:
     the API when it answers that regional access is unsupported. A custom control connection needs
     a separate ``execution_http_client`` or ``execution_transport`` to use the regional origin.
     Execution never inherits client headers, cookies or auth.
+
+    A create does not wait for regional access: once the sandbox runs, the client fetches it in
+    the background (at most 8 calls at a time). A command sent before it has arrived goes through
+    the API, and the following ones to the regional origin. ``execution_access="inline"`` (or
+    ``BRIQ_SDK_ACCESS=inline``) restores the access in the create's answer; it is deprecated and
+    will be removed in a later release.
     """
 
     def __init__(
@@ -45,11 +152,15 @@ class Briq:
         http_client: httpx.Client | None = None,
         execution_http_client: httpx.Client | None = None,
         execution_transport: httpx.BaseTransport | None = None,
+        execution_access: AccessMode | None = None,
     ) -> None:
         self._key, self._origin = resolve(api_key, base_url)
         self._timeout = timeout
-        # Access answered by a create, for a sandbox's first command (never shown or returned).
+        self._mode = access_mode(execution_access)
+        # Access fetched for a sandbox's commands (never shown or returned), and what is fetching.
         self._grants: dict[str, Access] = {}
+        self._fetches = Fetches(self._grants)
+        self._workers = _Workers(self._fetch_access)
         if http_client is not None and execution_http_client is http_client:
             raise BriqError("invalid_argument", "Use a separate execution HTTP client")
         custom_control = http_client is not None or transport is not None
@@ -64,6 +175,8 @@ class Briq:
         self._http = http_client or httpx.Client(transport=transport)
 
     def close(self) -> None:
+        self._fetches.forget_all()
+        self._workers.stop()
         if self._owns_execution and self._execution_http is not None:
             self._execution_http.close()
         if self._owns_http:
@@ -111,6 +224,7 @@ class Briq:
                 idempotency_key=idempotency_key,
                 execution_ready=self._execution_http is not None,
                 grants=self._grants,
+                mode=self._mode,
             )
         )
         return Sandbox(self, info)
@@ -129,6 +243,16 @@ class Briq:
         return Volumes(self)
 
     # --- the driver ---
+
+    def _fetch_access(self, fetch: Fetch) -> None:
+        try:
+            access, holdoff = self._run(f.fetch_access(fetch.id))
+        except Exception:
+            access, holdoff = None, FALLBACK_HOLDOFF
+        self._fetches.end(fetch, access, holdoff)
+
+    def _forget(self, id: str) -> None:
+        self._fetches.forget(id)
 
     def _send(self, request: f.Request) -> f.Reply:
         client = self._http
@@ -191,10 +315,13 @@ class Briq:
             response.num_bytes_downloaded,
         )
 
-    def _perform(self, step: f.Request | f.Pause | f.Emit) -> Any:
+    def _perform(self, step: f.Request | f.Pause | f.Emit | f.StartFetch) -> Any:
         if isinstance(step, f.Request):
             return self._send(step)
-        if isinstance(step, f.Pause):
+        if isinstance(step, f.StartFetch):
+            if (fetch := self._fetches.begin(step.id)) is not None:
+                self._workers.submit(fetch)
+        elif isinstance(step, f.Pause):
             _pause(step.seconds)
         else:
             step.callback(step.chunk)
@@ -308,6 +435,7 @@ class Sandbox:
                 on_output=on_output,
                 execution_ready=self._client._execution_http is not None,
                 grants=self._client._grants,
+                mode=self._client._mode,
             )
         )
 
@@ -353,7 +481,7 @@ class Sandbox:
 
     def destroy(self) -> None:
         """Destroy it and wait until it is gone. Destroying one that is gone is fine."""
-        self._client._grants.pop(self.id, None)
+        self._client._forget(self.id)
         self._client._run(f.destroy(self.id))
 
     def __enter__(self) -> Sandbox:

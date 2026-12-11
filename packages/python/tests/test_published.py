@@ -23,8 +23,8 @@ INTERNAL = [
     r"\bledger\b",
     r"briqyard",
 ]
-# The two variables the client reads are part of its interface.
-ALLOWED_ENV = {"BRIQ_API_KEY", "BRIQ_API_URL"}
+# The variables the client reads are part of its interface.
+ALLOWED_ENV = {"BRIQ_API_KEY", "BRIQ_API_URL", "BRIQ_SDK_ACCESS"}
 
 
 def published() -> list[Path]:
@@ -40,7 +40,7 @@ def test_nothing_published_names_our_infrastructure() -> None:
             assert not re.search(pattern, text, re.IGNORECASE), f"{path.name} matches {pattern}"
 
 
-def test_the_only_variables_named_are_the_two_the_client_reads() -> None:
+def test_the_only_variables_named_are_the_ones_the_client_reads() -> None:
     for path in published():
         named = set(re.findall(r"\bBRIQ_[A-Z_]+\b", path.read_text()))
         assert named <= ALLOWED_ENV, f"{path.name} names {sorted(named - ALLOWED_ENV)}"

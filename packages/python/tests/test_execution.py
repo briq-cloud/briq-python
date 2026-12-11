@@ -15,6 +15,12 @@ from .fake_api import FakeAPI, error
 PATH = "/v1/briqs/bq_1"
 
 
+@pytest.fixture(autouse=True)
+def _inline_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests pin the deprecated inline mode, where the create carries the access."""
+    monkeypatch.setenv("BRIQ_SDK_ACCESS", "inline")
+
+
 def access(**changes: Any) -> dict[str, Any]:
     return {
         "version": 1,

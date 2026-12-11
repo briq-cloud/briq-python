@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import json
 import posixpath
+import re
 import time
 import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
@@ -24,7 +25,16 @@ from typing import Any, TypeVar
 from urllib.parse import quote
 
 from ._errors import BriqError, Code, envelope, refusal
-from ._execution import Access, keep_grant, parse_access
+from ._execution import (
+    FALLBACK_HOLDOFF,
+    NO_ROUTE_HOLDOFF,
+    Access,
+    AccessMode,
+    drop_grant,
+    keep_grant,
+    parse_access,
+    take_grant,
+)
 from ._models import (
     ExecResult,
     FileInfo,
@@ -104,6 +114,13 @@ class Emit:
     chunk: OutputChunk
 
 
+@dataclass(slots=True)
+class StartFetch:
+    """Start fetching a running sandbox's access in the background. The step answers at once."""
+
+    id: str
+
+
 class NoAnswer(Exception):
     """The transport got no answer. ``never_sent``: no connection was made, so nothing was sent."""
 
@@ -112,7 +129,7 @@ class NoAnswer(Exception):
         self.never_sent = never_sent
 
 
-Flow = Generator[Request | Pause | Emit, Any, T]
+Flow = Generator[Request | Pause | Emit | StartFetch, Any, T]
 
 
 # --- helpers -----------------------------------------------------------------------------------
@@ -179,6 +196,7 @@ def create_sandbox(
     idempotency_key: str | None,
     execution_ready: bool = False,
     grants: dict[str, Access] | None = None,
+    mode: AccessMode = "inline",
 ) -> Flow[SandboxInfo]:
     """Make a sandbox and wait until it runs. One POST with an idempotency key, never repeated.
 
@@ -211,8 +229,8 @@ def create_sandbox(
             values[var] = {"secret": f"SANDBOX_{nonce}_{index}", "value": value, "literal": True}
     if values:
         body["env"] = values
-    # With regional routing available, the answer also carries the access for the first command.
-    if grants is not None and execution_ready:
+    # Inline (deprecated), the answer also carries the access for the first command.
+    if grants is not None and execution_ready and mode == "inline":
         body["access"] = {"version": 1, "operations": ["exec"]}
     started = time.monotonic()
     try:
@@ -265,15 +283,15 @@ def create_sandbox(
         with contextlib.suppress(BriqError):
             keep_grant(grants, info.id, parse_access(granted[info.id], info.id))
     try:
-        return (yield from _until_running(info, wait_timeout - (time.monotonic() - started)))
+        running = yield from _until_running(info, wait_timeout - (time.monotonic() - started))
     except GeneratorExit:
         if grants is not None:
-            grants.pop(info.id, None)
+            drop_grant(grants, info.id)
         raise
     except BaseException as failure:
         # A sandbox that is removed has no use for its grant.
         if grants is not None:
-            grants.pop(info.id, None)
+            drop_grant(grants, info.id)
         try:
             yield from destroy(info.id)
         except Exception:
@@ -288,6 +306,9 @@ def create_sandbox(
             )
             raise stuck from failure
         raise
+    if grants is not None and execution_ready and mode == "background":
+        yield StartFetch(running.id)
+    return running
 
 
 def _repeat(key: str) -> str:
@@ -440,6 +461,7 @@ def exec_command(
     on_output: Callable[[OutputChunk], Any] | None,
     execution_ready: bool = False,
     grants: dict[str, Access] | None = None,
+    mode: AccessMode = "inline",
 ) -> Flow[ExecResult]:
     """Run a command. Over one HTTP call when it is short and nobody reads its output as it comes,
     else as an async exec, followed over HTTP."""
@@ -475,14 +497,63 @@ def exec_command(
     if on_output is None and timeout_ms <= HTTP_EXEC_MAX_MS:
         access = None
         if execution_ready:
-            # The access the create answered with serves the first command, once.
-            kept = grants.pop(id, None) if grants is not None else None
-            if kept is not None and kept.expires_at > datetime.now(timezone.utc).timestamp() + 1:
+            # Access kept for this sandbox serves one command. Without it the command goes through
+            # the API at once, and the next one finds the access fetched in the background.
+            kept = take_grant(grants, id) if grants is not None else None
+            if kept is not None:
                 access = kept
+            elif mode == "background":
+                yield StartFetch(id)
             else:
                 access = yield from _execution_access(id)
         return (yield from _exec_http(id, body, timeout, access))
     return (yield from _exec_async(id, body, on_output))
+
+
+#: The attempts at ``/access`` in the background, and the waits between them: no command has
+#: been sent, so a refusal the API may lift in a moment (429, 503) is asked again.
+ACCESS_ATTEMPTS = 3
+ACCESS_BACKOFF = (0.25, 1.0)
+ACCESS_RETRY_AFTER_CAP = 5.0
+
+
+def fetch_access(id: str) -> Flow[tuple[Access | None, float]]:
+    """The access of a running sandbox, for the background: the answer and how long to leave the
+    sandbox alone when there is none. Nothing is raised: a command never waits for this.
+
+    A 404, 405 or 501 means no regional route here: ten minutes. Any other failure, after the
+    attempts a 429 or 503 gets, is five seconds."""
+    for attempt in range(1, ACCESS_ATTEMPTS + 1):
+        try:
+            reply = yield Request(
+                "POST",
+                f"/v1/briqs/{seg(id)}/access",
+                json={"version": 1, "operations": ["exec"]},
+                max_bytes=64 * 1024,
+            )
+        except NoAnswer as exc:
+            if not exc.never_sent or attempt == ACCESS_ATTEMPTS:
+                return None, FALLBACK_HOLDOFF
+            yield Pause(ACCESS_BACKOFF[attempt - 1])
+            continue
+        if reply.status in (404, 405, 501):
+            return None, NO_ROUTE_HOLDOFF
+        if reply.status in (429, 503) and attempt < ACCESS_ATTEMPTS:
+            wait = ACCESS_BACKOFF[attempt - 1]
+            after = reply.headers.get("retry-after", "")
+            if re.fullmatch(r"\d{1,4}", after):
+                if int(after) > ACCESS_RETRY_AFTER_CAP:
+                    return None, FALLBACK_HOLDOFF
+                wait = max(wait, float(after))
+            yield Pause(wait)
+            continue
+        break
+    try:
+        if reply.too_large:
+            raise BriqError("provider", "The API returned invalid execution access")
+        return parse_access(_json(reply), id), 0.0
+    except BriqError:
+        return None, FALLBACK_HOLDOFF
 
 
 def _execution_access(id: str) -> Flow[Access | None]:

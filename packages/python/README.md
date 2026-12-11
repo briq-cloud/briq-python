@@ -58,11 +58,17 @@ with Briq() as briq:
     result = sandbox.exec(["python3", "--version"])
 ```
 
-A synchronous command up to 60 seconds without `on_output` asks the API for regional access first, and runs on the regional origin. When the API explicitly reports regional access unsupported, it runs through the API instead. Authentication, quota, network errors and invalid access descriptors do not trigger fallback. After regional submission, any uncertain reply raises `outcome_unknown`; the command is never sent again.
+A synchronous command up to 60 seconds without `on_output` runs on the regional origin once the client holds regional access for the sandbox. When the API explicitly reports regional access unsupported, it runs through the API instead. After regional submission, any uncertain reply raises `outcome_unknown`; the command is never sent again.
+
+`create_sandbox` does not wait for that access. Once the sandbox runs, the client fetches it in the background, at most 8 calls at a time for each client, not for the process. A command sent before it has arrived runs through the API and never waits for it. The same holds after a failed fetch, a regional gateway that refuses a command before running it with 401 or 403, and a grant that was used up. An invalid access descriptor is dropped. `destroy()` and `close()` cancel the fetches that have not started.
+
+A grant serves one command, and a fetch starts only when a command finds none. At best every other command runs on the regional origin, and commands sent closer together than a fetch takes run through the API. A fetch is asked again twice when the API answers 429 or 503. One that still fails is not repeated for 5 seconds, or for 10 minutes when the sandbox has no regional route. A grant lives at most about a minute, so a sandbox that receives one command a minute or less often runs all of them through the API, and each fetch is unused. A short burst of commands may also end before the first fetch arrives. The first commands of a new sandbox run through the API, which for a client far from the API's region is slower than the regional origin, and a command may wait on the API's side while the grant for the same sandbox is being installed.
+
+The fetch runs on daemon threads in `Briq` (tasks in `AsyncBriq`). An idle thread ends after 2 seconds, and a client that is never closed keeps none.
+
+Pass `execution_access="inline"` to `Briq` or `AsyncBriq`, or set `BRIQ_SDK_ACCESS=inline`, to ask for the access in the create request instead, as 0.3.0 did. The create then takes longer, and the first command runs on the regional origin. This mode is deprecated and will be removed in a later release. The argument wins over the variable.
 
 Longer commands and commands with `on_output` use the API. A client given a custom `http_client` or `transport` stays on the API route unless you also pass `execution_http_client` or `execution_transport`. File operations and sandbox management use the API. Availability depends on the connected API.
-
-`create_sandbox` also asks for access in the create request, so the first synchronous command makes no separate access call. The grant stays in memory and is used once.
 
 Regional execution uses a separate HTTP client with its own scoped credential. Its default connection ignores environment proxies and certificate overrides. If you supply `http_client` or `transport` for the central API, also supply a separate `execution_http_client` or `execution_transport` to use regional execution. Otherwise commands use the API route. A supplied execution client remains open when briq closes. Default client headers, cookies and authentication are not forwarded to execution origins; configure proxies and certificates on the separate execution client itself.
 
