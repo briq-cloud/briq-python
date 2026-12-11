@@ -246,7 +246,7 @@ class Briq:
 
     def _fetch_access(self, fetch: Fetch) -> None:
         try:
-            access, holdoff = self._run(f.fetch_access(fetch.id))
+            access, holdoff = self._run(f.fetch_access(fetch.id, lambda: fetch.cancelled))
         except Exception:
             access, holdoff = None, FALLBACK_HOLDOFF
         self._fetches.end(fetch, access, holdoff)

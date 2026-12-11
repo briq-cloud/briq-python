@@ -517,7 +517,9 @@ ACCESS_BACKOFF = (0.25, 1.0)
 ACCESS_RETRY_AFTER_CAP = 5.0
 
 
-def fetch_access(id: str) -> Flow[tuple[Access | None, float]]:
+def fetch_access(
+    id: str, stopped: Callable[[], bool] = lambda: False
+) -> Flow[tuple[Access | None, float]]:
     """The access of a running sandbox, for the background: the answer and how long to leave the
     sandbox alone when there is none. Nothing is raised: a command never waits for this.
 
@@ -535,10 +537,12 @@ def fetch_access(id: str) -> Flow[tuple[Access | None, float]]:
             if not exc.never_sent or attempt == ACCESS_ATTEMPTS:
                 return None, FALLBACK_HOLDOFF
             yield Pause(ACCESS_BACKOFF[attempt - 1])
+            if stopped():
+                return None, 0.0
             continue
         if reply.status in (404, 405, 501):
             return None, NO_ROUTE_HOLDOFF
-        if reply.status in (429, 503) and attempt < ACCESS_ATTEMPTS:
+        if reply.status in (429, 503) and attempt < ACCESS_ATTEMPTS and not stopped():
             wait = ACCESS_BACKOFF[attempt - 1]
             after = reply.headers.get("retry-after", "")
             if re.fullmatch(r"\d{1,4}", after):
@@ -546,6 +550,8 @@ def fetch_access(id: str) -> Flow[tuple[Access | None, float]]:
                     return None, FALLBACK_HOLDOFF
                 wait = max(wait, float(after))
             yield Pause(wait)
+            if stopped():
+                return None, 0.0
             continue
         break
     try:

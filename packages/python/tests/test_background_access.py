@@ -690,3 +690,57 @@ def test_async_a_failed_call_falls_back_to_the_api(api: FakeAPI, regional: Regio
 
     asyncio.run(main())
     assert regional.calls == []
+
+
+def test_sync_destroy_stops_the_retry_of_an_in_flight_fetch(
+    api: FakeAPI, control: Control, regional: Regional
+) -> None:
+    control.status = 503
+    with client_of(control, regional) as client:
+        box = client.create_sandbox()
+        wait_for(lambda: control.in_flight == 1)
+        box.destroy()
+        control.release.set()
+        time.sleep(1.6)
+        assert control.asked == [box.id]
+
+
+def test_sync_a_sandbox_that_is_not_destroyed_is_still_retried(
+    api: FakeAPI, control: Control, regional: Regional
+) -> None:
+    control.status = 503
+    control.release.set()
+    with client_of(control, regional) as client:
+        box = client.create_sandbox()
+        wait_for(lambda: control.asked == [box.id] * 3, 4.0)
+
+
+def test_async_destroy_stops_the_retry_of_an_in_flight_fetch(
+    api: FakeAPI, regional: Regional
+) -> None:
+    asked: list[str] = []
+    release = asyncio.Event()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/access"):
+            asked.append(request.url.path.split("/")[3])
+            await release.wait()
+            return httpx.Response(503, json={"error": {"code": "provider_error", "message": "x"}})
+        return api.handle(request)
+
+    async def main() -> None:
+        async with AsyncBriq(
+            "test-key",
+            transport=httpx.MockTransport(handle),
+            execution_transport=regional.transport(),
+        ) as client:
+            box = await client.create_sandbox()
+            await settle()
+            assert asked == [box.id]
+            await box.destroy()
+            release.set()
+            await settle()
+            await asyncio.sleep(1.6)
+            assert asked == [box.id]
+
+    asyncio.run(main())

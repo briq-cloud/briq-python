@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+### Fixed
+
+- A fetch that `Sandbox.destroy()` cancelled is no longer asked again after a 429 or 503 (sync client). Under a burst of short-lived sandboxes, 0.4.0 sent those retries to sandboxes already being destroyed.
+
 ## 0.4.0
 
 ### Changed
